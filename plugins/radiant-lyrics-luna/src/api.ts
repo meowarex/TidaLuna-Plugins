@@ -96,6 +96,8 @@ export interface WordLine {
 	translationTiming?: "aligned" | "estimated";
 	translationSyllabus?: TranslationWord[];
 	romanized?: string;
+	// {braced} line, pinned to the second singer side
+	secondSinger?: boolean;
 }
 
 export interface ApiLine {

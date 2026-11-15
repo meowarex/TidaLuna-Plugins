@@ -25,6 +25,18 @@ import {
 	romanizeLyrics as romanizeLyricsApi,
 } from "./api";
 import { KawarpLayer } from "./backdrop";
+import { applyBracketMarks } from "./bracket-marks";
+import {
+	BREAK_DOTS_MIN_MS,
+	type BreakDots,
+	buildMotionWord,
+	KaraokeFx,
+	karaokeFxCss,
+	makeBreakDots,
+	type MotionWord,
+	trimOverlaps,
+} from "./karaoke-fx";
+import { CoverSwap } from "./cover-swap/art-wave";
 import {
 	AnimatedArtworkLayer,
 	ART_TILE_SELECTOR,
@@ -450,7 +462,7 @@ observe<HTMLElement>(unloads, '[data-test="footer-player"]', () => {
 });
 
 // Apply styles.css + backdrop keyframes (Now Playing needs these even with Cover Everywhere off)
-baseStyleTag.css = `${baseStyles}\n${backdropStylesCss}`;
+baseStyleTag.css = `${baseStyles}\n${backdropStylesCss}\n${karaokeFxCss}`;
 
 // Lyrics glow vars & lyrics-glow.css (when enabled)
 const updateRadiantLyricsTextGlow = function (): void {
@@ -1350,6 +1362,18 @@ const updateAnimatedArtwork = async (): Promise<void> => {
 	await animatedArtworkLayer.setTrack(target, artworkKey(target));
 };
 
+// MARKER: Cover Transitions
+// Crossfade started so ripple the backdrops too <3
+let coverTransitions: CoverSwap | null = new CoverSwap((coverUrl, endsAt) => {
+	if (!settings.backdropEnabled) return;
+	// Same URL as the DOM (no double swap)
+	const src = coverUrl.replace(/\d+x\d+/, "160x160");
+	currentCoverSrc = src;
+	kawarpLayers.global?.crossfadeTo(src, endsAt);
+	kawarpLayers.nowPlaying?.crossfadeTo(src, endsAt);
+});
+(window as any).updateCoverTransitions = (): void => coverTransitions?.refresh();
+
 (window as any).updateAnimatedArtwork = updateAnimatedArtwork;
 (window as any).updateAnimatedArtworkRate = (): void =>
 	animatedArtworkLayer?.refresh();
@@ -1393,6 +1417,8 @@ queueMicrotask(() => void updateAnimatedArtwork());
 
 // Cleanups
 unloads.add(() => {
+	coverTransitions?.dispose();
+	coverTransitions = null;
 	animatedArtworkLayer?.dispose();
 	animatedArtworkLayer = null;
 	cachedNowPlayingPanel = null;
@@ -1509,25 +1535,36 @@ const sylTrace = (...args: unknown[]) => {
 			`[Radiant Lyrics] Lyrics offset: ${ms > 0 ? "+" : ""}${ms} ms (${ms === 0 ? "no shift" : ms > 0 ? "earlier" : "later"})`,
 		);
 	},
-	// MARKER: Syllable animations (WIP coming soon)
-	get style() {
-		return settings.syllableStyle;
+	// MARKER: Syllable look
+	//   "Standard" (new) / "Legacy" (old renderer)
+	get style(): { mode: "Standard" | "Legacy"; ease: boolean } {
+		const mode = settings.syllableLook === "Legacy" ? "Legacy" : "Standard";
+		return {
+			mode,
+			get ease(): boolean {
+				return settings.syllableEase;
+			},
+			set ease(value: boolean) {
+				settings.syllableEase = Boolean(value);
+				updateLyricsStyleFromSettings();
+				console.log(
+					`[Radiant Lyrics] Syllables ease: ${settings.syllableEase ? "on (eased whole-word sweep)" : "off (syllable wipe)"}`,
+				);
+			},
+			// prints as "Standard" / "Legacy"
+			toString: () => mode,
+			[Symbol.toPrimitive]: () => mode,
+		} as { mode: "Standard" | "Legacy"; ease: boolean };
 	},
-	set style(value: number) {
-		const names = ["none", "Pop!", "Jump"];
-		const clamped = Math.max(0, Math.min(2, Math.floor(value)));
-		settings.syllableStyle = clamped;
-		const container = document.querySelector(".rl-wbw-container");
-		if (container) {
-			container.classList.remove("rl-syl-pop", "rl-syl-jump");
-			if (isWordMode()) {
-				if (clamped === 1) container.classList.add("rl-syl-pop");
-				else if (clamped === 2) container.classList.add("rl-syl-jump");
-			}
+	set style(value: string) {
+		const look = String(value).trim().toLowerCase();
+		if (look !== "standard" && look !== "legacy") {
+			console.warn('[Radiant Lyrics] Syllables.style: "Standard" or "Legacy"');
+			return;
 		}
-		console.log(
-			`[Radiant Lyrics] Syllable style: ${names[clamped] ?? clamped}`,
-		);
+		settings.syllableLook = look === "legacy" ? "Legacy" : "Standard";
+		updateLyricsStyleFromSettings();
+		console.log(`[Radiant Lyrics] Syllables: ${settings.syllableLook}`);
 	},
 };
 
@@ -2294,6 +2331,7 @@ interface LineEntry {
 	bgWords: WordEntry[];
 	isBg: boolean; // entirely background/adlib line
 	transWords?: TransWordEntry[]; // timed translation words (not in time order)
+	sung?: MotionWord[]; // Karaoke FX words (main + bg)
 }
 
 // 0 = not reached, 1 = singing, 2 = done
@@ -2325,6 +2363,9 @@ const syncTranslationWords = (
 };
 
 let lines: LineEntry[] = [];
+// Karaoke FX, runs off the tick (karaoke-fx.ts)
+const karaokeFx = new KaraokeFx();
+unloads.add(() => karaokeFx.dispose());
 let rerenderObserver: MutationObserver | null = null;
 let rerenderDebounce: number | null = null;
 let suppressRerenderObserver = false;
@@ -2999,7 +3040,7 @@ const computeSingerSides = (
 
 	for (const line of data) {
 		const singerId = line.element?.singer;
-		if (!singerId || singerSideMap.has(singerId)) continue;
+		if (line.secondSinger || !singerId || singerSideMap.has(singerId)) continue;
 
 		const agentData = agents[singerId];
 		const type = agentData
@@ -3025,7 +3066,7 @@ const computeSingerSides = (
 	let totalCount = 0;
 	for (let i = 0; i < data.length; i++) {
 		const singerId = data[i].element?.singer;
-		if (!singerId) continue;
+		if (data[i].secondSinger || !singerId) continue;
 		const side = singerSideMap.get(singerId) || "rl-singer-left";
 		sides[i] = side;
 		totalCount++;
@@ -3041,6 +3082,8 @@ const computeSingerSides = (
 					: s;
 		for (let i = 0; i < sides.length; i++) sides[i] = flip(sides[i]);
 	}
+	// {braced} lines always go right
+	for (let i = 0; i < data.length; i++) if (data[i].secondSinger) sides[i] = "rl-singer-right";
 
 	const hasLeft = sides.includes("rl-singer-left");
 	const hasRight = sides.includes("rl-singer-right");
@@ -3109,12 +3152,14 @@ const buildWordSpans = (): {
 	)
 		wbwContainer.classList.add("rl-rtl");
 	const effectiveStyle = getLyricsStyle();
-	const allowWordSylStyles = isWordMode();
-	// MARKER: Syllable animations (WIP coming soon)
-	if (allowWordSylStyles && settings.syllableStyle === 1)
-		wbwContainer.classList.add("rl-syl-pop");
-	else if (allowWordSylStyles && settings.syllableStyle === 2)
-		wbwContainer.classList.add("rl-syl-jump");
+	// Karaoke FX (syllable mode only) <3
+	const standard = settings.syllableLook !== "Legacy" && effectiveStyle === 2;
+	// Ease is console only, any look
+	const motionEdge = effectiveStyle === 2 && settings.syllableEase;
+	const motionRise = standard && settings.risingWords;
+	const motionOn = motionEdge || motionRise;
+	if (motionOn) wbwContainer.classList.add("rl-kf");
+	if (standard) wbwContainer.classList.add("rl-kf-std");
 	forceStyle(wbwContainer, {
 		display: "block",
 		width: "100%",
@@ -3131,8 +3176,9 @@ const buildWordSpans = (): {
 	const agents = lyricsResponse?.metadata?.agents;
 	let singerSides: { sides: string[]; isDualSide: boolean } | null = null;
 
-	if (contextAware && agents && Object.keys(agents).length > 0) {
-		singerSides = computeSingerSides(lyricsData, agents);
+	const hasBraced = lyricsData.some((l) => l.secondSinger);
+	if (contextAware && ((agents && Object.keys(agents).length > 0) || hasBraced)) {
+		singerSides = computeSingerSides(lyricsData, agents ?? {});
 		if (singerSides.isDualSide) {
 			wbwContainer.classList.add("rl-dual-side");
 		}
@@ -3190,6 +3236,8 @@ const buildWordSpans = (): {
 
 		const lineWords: WordEntry[] = [];
 		const lineBgWords: WordEntry[] = [];
+		const motionMain: MotionWord[] = [];
+		const motionBg: MotionWord[] = [];
 		const syllabus = apiLine.syllabus;
 		const isSylMode = effectiveStyle === 2;
 
@@ -3320,6 +3368,8 @@ const buildWordSpans = (): {
 				const joinsLetters = group.some((si) =>
 					JOINING_LETTER.test(syllabus[si]?.text ?? ""),
 				);
+				const motionSyls: { el: HTMLElement; start: number; end: number }[] = [];
+				let motionTarget: HTMLElement | null = null;
 				if (isSylMode && !joinsLetters) {
 					const wordStartMs = firstSyl.time;
 					const groupSpans: HTMLSpanElement[] = [];
@@ -3352,7 +3402,9 @@ const buildWordSpans = (): {
 							duration: syl.duration,
 						};
 						targetWords.push(entry);
+						motionSyls.push({ el: span, start: entry.start, end: entry.end });
 					}
+					motionTarget = wordEl;
 				} else {
 					const mergedText = group
 						.map((si) => syllabus[si])
@@ -3371,6 +3423,15 @@ const buildWordSpans = (): {
 						duration: end - start,
 					};
 					targetWords.push(entry);
+					motionSyls.push({ el: span, start, end });
+					motionTarget = span;
+				}
+				if (motionOn && motionTarget) {
+					const word = buildMotionWord(motionTarget, motionSyls, Boolean(firstSyl.isBackground), {
+						sweep: motionEdge,
+						rise: motionRise,
+					});
+					if (word) (groupIsBg ? motionBg : motionMain).push(word);
 				}
 				targetContainer.appendChild(document.createTextNode(" "));
 			}
@@ -3426,24 +3487,44 @@ const buildWordSpans = (): {
 				bgWords: lineBgWords,
 				isBg: allAreBg,
 				transWords: lineTransWords,
+				sung: motionOn ? (trimOverlaps(motionMain), trimOverlaps(motionBg), [...motionMain, ...motionBg]) : undefined,
 			});
 		}
 	}
 
 	// insert spacers between lines with large timing gaps (instrumental breaks)
+	const makeGapSpacer = (): HTMLElement => {
+		const spacer = document.createElement("div");
+		spacer.className = "rl-wbw-spacer";
+		forceStyle(spacer, {
+			display: "block",
+			height: "2rem",
+			margin: "0 0 1rem 0",
+		});
+		return spacer;
+	};
+	// Instrumental dots for long breaks (and long intros)
+	const gapDots: BreakDots[] = [];
+	const addDots = (spacer: HTMLElement, start: number, end: number): void => {
+		const gap = makeBreakDots(start, end);
+		spacer.appendChild(gap.el);
+		gapDots.push(gap);
+	};
+	if (settings.showInstrumentalDots && lines.length > 0 && lines[0].startMs >= BREAK_DOTS_MIN_MS) {
+		const spacer = makeGapSpacer();
+		wbwContainer.prepend(spacer);
+		addDots(spacer, 0, lines[0].startMs);
+	}
 	for (let i = 0; i < lines.length - 1; i++) {
 		const gap = lines[i + 1].startMs - lines[i].endMs;
 		if (gap > 2500) {
-			const spacer = document.createElement("div");
-			spacer.className = "rl-wbw-spacer";
-			forceStyle(spacer, {
-				display: "block",
-				height: "2rem",
-				margin: "0 0 1rem 0",
-			});
+			const spacer = makeGapSpacer();
 			lines[i].el.after(spacer);
+			if (settings.showInstrumentalDots && gap >= BREAK_DOTS_MIN_MS)
+				addDots(spacer, lines[i].endMs, lines[i + 1].startMs);
 		}
 	}
+	karaokeFx.setBreaks(gapDots);
 
 	// match lines to tidal spans by index
 	const tidalSpans = Array.from(
@@ -3477,6 +3558,7 @@ const buildTidalLines = (
 	if (!innerDiv) return { lines };
 
 	innerDiv.querySelector(".rl-wbw-container")?.remove();
+	karaokeFx.setBreaks([]);
 	lyricsContainer.classList.add("rl-wbw-active");
 	lyricsContainer.style.setProperty("overflow", "visible", "important");
 	innerDiv.style.setProperty("overflow", "visible", "important");
@@ -3657,8 +3739,9 @@ const applyInactiveBlurState = (
 	for (const line of lines) {
 		line.el.classList.remove("rl-pos-1", "rl-pos-2", "rl-pos-3", "rl-gap-hold");
 	}
-	if (holdLastActive && primaryLineIdx >= 0 && primaryLineIdx < lines.length) {
-		lines[primaryLineIdx].el.classList.add("rl-gap-hold");
+	if (holdLastActive) {
+		if (activeIndex >= 0 && activeIndex < lines.length)
+			lines[activeIndex].el.classList.add("rl-gap-hold");
 		return;
 	}
 	if (activeIndex < 0) return;
@@ -3673,13 +3756,24 @@ const applyInactiveBlurState = (
 
 // Reapply active state after a rebuild, without transitions
 const applyActiveLineStateNoTransition = (): void => {
-	if (primaryLineIdx < 0 || activeLineIdxs.size === 0 || lines.length === 0) return;
+	if (lines.length === 0) return;
 
 	const effectiveStyle = getLyricsStyle();
 	const isSyl = effectiveStyle === 2;
 	const isLineStyle = effectiveStyle === 0;
 	const CLS_ACTIVE = isSyl ? "rl-syl-active" : "rl-wbw-active";
 	const CLS_FINISHED = isSyl ? "rl-syl-finished" : "rl-wbw-finished";
+
+	// Instrumental counts as a line, everything before goes white
+	if (primaryLineIdx < 0 || activeLineIdxs.size === 0) {
+		const nowMs = getPlaybackMs();
+		for (const line of lines) {
+			if (line.startMs > nowMs) continue;
+			for (const w of line.words) w.el.classList.add(CLS_FINISHED);
+			for (const w of line.bgWords) w.el.classList.add(CLS_FINISHED);
+		}
+		return;
+	}
 
 	// Mark words on past lines as finished (they render unstyled otherwise)
 	for (let li = 0; li < primaryLineIdx && li < lines.length; li++) {
@@ -3840,9 +3934,10 @@ const updateTidalFollowActiveLine = (): void => {
 		if (scrollSynced) {
 			lockScroll(scrollParent);
 			hookUserScroll(scrollParent);
+			padFirstLine(scrollParent);
 			const lineRect = newLine.el.getBoundingClientRect();
 			const parentRect = scrollParent.getBoundingClientRect();
-			const targetOffset = parentRect.height * 0.2;
+			const targetOffset = parentRect.height * FOCUS_AT;
 			const scrollTarget =
 				scrollParent.scrollTop + (lineRect.top - parentRect.top) - targetOffset;
 			const sequential = prevPrimary >= 0;
@@ -3999,6 +4094,7 @@ const teardown = (): void => {
 	aiSynthesisType = null;
 	syncAiIndicator();
 	lines = [];
+	karaokeFx.dispose();
 	activeWordEls.clear();
 	activeBgWordEls.clear();
 	activeLineIdxs.clear();
@@ -4094,6 +4190,25 @@ const unlockScroll = (): void => {
 	savedScrollBy = null;
 };
 
+// MARKER: First line focus pad
+//   Pads the top so line one skips the fade
+const FOCUS_AT = 0.2;
+let paddedFor: LineEntry[] | null = null;
+
+const padFirstLine = (scroller: HTMLElement): void => {
+	const first = lines.find((l) => !l.el.classList.contains("rl-wbw-spacer"))?.el;
+	const host = first?.closest(".rl-wbw-active") as HTMLElement | null;
+	if (!first || !host || scroller.clientHeight === 0) return;
+	const current = Number.parseFloat(host.style.getPropertyValue("--rl-top-pad")) || 0;
+	const natural =
+		first.getBoundingClientRect().top -
+		scroller.getBoundingClientRect().top +
+		scroller.scrollTop -
+		current;
+	const pad = Math.max(0, Math.round(scroller.clientHeight * FOCUS_AT - natural));
+	if (Math.abs(pad - current) > 1) host.style.setProperty("--rl-top-pad", `${pad}px`);
+};
+
 // Scroll bypassing scroll lock (probably not the best way to do this)
 const scrollTo = (parent: HTMLElement, options: ScrollToOptions): void => {
 	scrollAllowed = true;
@@ -4107,9 +4222,10 @@ const scrollToActiveLine = (): void => {
 	const line = lines[primaryLineIdx];
 	const scroller = findScroller(line.el);
 	lockScroll(scroller);
+	padFirstLine(scroller);
 	const lineRect = line.el.getBoundingClientRect();
 	const parentRect = scroller.getBoundingClientRect();
-	const targetOffset = parentRect.height * 0.2;
+	const targetOffset = parentRect.height * FOCUS_AT;
 	const scrollTarget =
 		scroller.scrollTop + (lineRect.top - parentRect.top) - targetOffset;
 	clearScrollAnim();
@@ -4125,19 +4241,22 @@ const resync = (): void => {
 	sylLog("[RL-Syllable] Scroll resynced");
 };
 
+// User scrolled, stop following until sync is pressed
+const unsyncLyricScroll = (): void => {
+	if (!scrollSynced) return;
+	setScrollSynced(false);
+	clearScrollAnim();
+	if (settings.blurInactive) {
+		clearInactiveBlurState();
+	}
+	hookSyncButton();
+	sylLog("[RL-Syllable] User scrolled — auto-scroll unhooked");
+};
+
 // Hook user scroll
 const hookUserScroll = (parent: HTMLElement): void => {
 	unhookUserScroll();
-	const onUserScroll = () => {
-		if (!scrollSynced) return;
-		setScrollSynced(false);
-		clearScrollAnim();
-		if (settings.blurInactive) {
-			clearInactiveBlurState();
-		}
-		hookSyncButton();
-		sylLog("[RL-Syllable] User scrolled — auto-scroll unhooked");
-	};
+	const onUserScroll = unsyncLyricScroll;
 	parent.addEventListener("wheel", onUserScroll, { passive: true });
 	parent.addEventListener("touchmove", onUserScroll, { passive: true });
 	userScrollListener = () => {
@@ -4207,6 +4326,10 @@ const startTickLoop = (): void => {
 		unloads,
 		() => {
 			if (!isActive || lines.length === 0) return;
+			if (paddedFor !== lines) {
+				paddedFor = lines;
+				padFirstLine(findScroller(lines[0].el));
+			}
 
 			const nowMs = getPlaybackMs();
 			const effectiveStyle = getLyricsStyle();
@@ -4255,8 +4378,10 @@ const startTickLoop = (): void => {
 						lines[li].bgWords.length > 0
 							? [...lines[li].words, ...lines[li].bgWords]
 							: lines[li].words;
+					// In a break, every line already started is done
+					const passed = newPrimary >= 0 ? li < newPrimary : lines[li].startMs <= nowMs;
 					for (const w of allEntries) {
-						if (li < newPrimary) {
+						if (passed) {
 							w.el.classList.remove(CLS_ACTIVE);
 							if (isSyl) w.el.style.animation = "";
 							if (!w.el.classList.contains(CLS_FINISHED))
@@ -4343,7 +4468,23 @@ const startTickLoop = (): void => {
 
 			// instrumental gaps, keep the last-active line unblurred
 			if (settings.blurInactive && newActiveSet.size === 0) {
-				applyInactiveBlurState(primaryLineIdx, true, newActiveSet);
+				// Scrubbed into a gap, hold the last passed line
+				let held = primaryLineIdx;
+				if (held < 0) {
+					for (let i = lines.length - 1; i >= 0; i--) {
+						if (!lines[i].isBg && lines[i].startMs <= nowMs) {
+							held = i;
+							break;
+						}
+					}
+				}
+				if (held < 0) {
+					// Before the first lyric, keep it all sharp
+					blurActivated = false;
+					clearInactiveBlurState();
+				} else {
+					applyInactiveBlurState(held, true, newActiveSet);
+				}
 			}
 
 			activeLineIdxs = newActiveSet;
@@ -4358,9 +4499,10 @@ const startTickLoop = (): void => {
 				if (scrollSynced) {
 					lockScroll(scrollParent);
 					hookUserScroll(scrollParent);
+					padFirstLine(scrollParent);
 					const lineRect = newLine.el.getBoundingClientRect();
 					const parentRect = scrollParent.getBoundingClientRect();
-					const targetOffset = parentRect.height * 0.2;
+					const targetOffset = parentRect.height * FOCUS_AT;
 					const scrollTarget =
 						scrollParent.scrollTop +
 						(lineRect.top - parentRect.top) -
@@ -4393,6 +4535,9 @@ const startTickLoop = (): void => {
 			if (!scrollSynced && !syncButtonEl) {
 				hookSyncButton();
 			}
+
+			// Karaoke FX + instrumental dots
+			karaokeFx.update(lines, nowMs, activeLineIdxs, nativeIsPlaying(), didScrub);
 
 			// highlight words in all active lines
 			if (activeLineIdxs.size === 0) return;
@@ -4437,16 +4582,7 @@ const startTickLoop = (): void => {
 						}
 						word.el.classList.add(CLS_ACTIVE);
 						word.el.classList.remove(CLS_FINISHED);
-						if (isSyl) {
-							const wipe = `rl-wipe ${word.duration}ms linear forwards`;
-							const sylAnim =
-								settings.syllableStyle === 1
-									? ", rl-pop 0.6s ease-out"
-									: settings.syllableStyle === 2
-										? ", rl-jump 0.35s ease-out"
-										: "";
-							word.el.style.animation = wipe + sylAnim;
-						}
+						if (isSyl) word.el.style.animation = `rl-wipe ${word.duration}ms linear forwards`;
 						activeWordEls.set(lineIdx, word.el);
 						if (!isLineStyle) {
 							sylLog(
@@ -4642,10 +4778,10 @@ const onTrackChange = async (settleMs = 0): Promise<void> => {
 
 		lyricsMode = response.type === "Word" ? "word" : "line-api";
 		if (token !== trackChangeToken) return;
-		lyricsData =
-			response.type === "Word"
-				? response.data
-				: normalizeLineData(response.data);
+		// (adlibs) [adlibs] {second singer} <3 (Context Aware off = brackets stay inline)
+		const fetchedLines =
+			response.type === "Word" ? response.data : normalizeLineData(response.data);
+		lyricsData = settings.contextAwareLyrics ? applyBracketMarks(fetchedLines) : fetchedLines;
 		lyricsResponse = response;
 		isActive = true;
 		if (!lyricsData || lyricsData.length === 0) {
