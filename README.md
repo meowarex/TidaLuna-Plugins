@@ -16,6 +16,8 @@ A radiant and beautiful lyrics view for TIDAL with dynamic visual effects.
 - Romanization of lyrics
 - Fully customizable
 - Glowing Animated Lyrics with clean scrolling
+- Cover Transitions: the new cover art ripples across the old one on song change (based on the DJ plugin
+  cover transitions by **visiuun**, [github.com/visiuun/tidaluna-plugins](https://github.com/visiuun/tidaluna-plugins))
 
 ### Copy Lyrics
 **Location:** `plugins/copy-lyrics-luna/`
@@ -109,6 +111,9 @@ This project is made for:
 ## Credits
 
 Inrixia | [TidalLuna](https://github.com/Inrixia/TidaLuna) Plugin Framework (The successor Neptune)
+
+visiuun | Radiant Lyrics' Cover Transitions (the cover art ripple) are based on the DJ plugin's
+cover art transitions from [github.com/visiuun/tidaluna-plugins](https://github.com/visiuun/tidaluna-plugins)
 
 ## Licence
 

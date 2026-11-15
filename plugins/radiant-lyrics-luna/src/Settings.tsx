@@ -1,12 +1,20 @@
 import { ReactiveStore } from "@luna/core";
 import {
+	LunaLink,
 	LunaSettings,
 	LunaSwitchSetting,
+	LunaTitle,
 	LunaNumberSetting,
 	LunaSelectSetting,
 	LunaSelectItem,
 } from "@luna/ui";
 import React from "react";
+import {
+	crossfadeSupported,
+	nativeClientName,
+	tidalCrossfade,
+	visDjDrawsCovers,
+} from "./cover-swap/playback-state";
 
 declare global {
 	interface Window {
@@ -16,6 +24,7 @@ declare global {
 		updateRadiantLyricsBackdrop?: () => void;
 		updateAnimatedArtwork?: (target?: unknown) => void;
 		updateAnimatedArtworkRate?: () => void;
+		updateCoverTransitions?: () => void;
 		updateQualityProgressColor?: () => void;
 		updateIntegratedSeekBar?: () => void;
 		updateLyricsStyle?: () => void;
@@ -85,6 +94,12 @@ export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	backdropEnabled: true,
 	animatedArtwork: true,
 	animatedArtworkFps: 25,
+	// Covers ripple on song change (thx visiuun <3)
+	coverTransitions: true,
+	// Seconds for skips / manual changes
+	coverTransitionSecs: 3,
+	// Match Tidal's crossfade (web player only)
+	coverFollowCrossfade: true,
 	backdropStyle: 0,
 	backdropPlaybackReactive: true,
 	CoverEverywhere: true,
@@ -101,6 +116,41 @@ export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	// Readability on bright covers <3
 	backdropDarken: 80,
 });
+
+// Crossfade / client / DJ state for the cover settings
+const readCoverStatus = () => ({
+	supported: crossfadeSupported(),
+	crossfade: tidalCrossfade(),
+	dj: visDjDrawsCovers(),
+});
+const useCoverStatus = () => {
+	const [status, setStatus] = React.useState(readCoverStatus);
+	React.useEffect(() => {
+		const id = window.setInterval(() => {
+			setStatus((prev) => {
+				const next = readCoverStatus();
+				return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
+			});
+		}, 1000);
+		return () => window.clearInterval(id);
+	}, []);
+	return status;
+};
+
+// Greyed out when locked
+const Locked = ({
+	locked,
+	hint,
+	children,
+}: {
+	locked: boolean;
+	hint?: string | null;
+	children: React.ReactNode;
+}) => (
+	<div title={hint ?? undefined} style={locked ? { cursor: "not-allowed" } : undefined}>
+		<div style={locked ? { opacity: 0.45, pointerEvents: "none" } : undefined}>{children}</div>
+	</div>
+);
 
 export const Settings = () => {
 	const [hideUIEnabled, setHideUIEnabled] = React.useState(
@@ -125,6 +175,16 @@ export const Settings = () => {
 	const [animatedArtworkFps, setAnimatedArtworkFps] = React.useState(
 		settings.animatedArtworkFps,
 	);
+	const [coverTransitions, setCoverTransitions] = React.useState(
+		settings.coverTransitions,
+	);
+	const [coverTransitionSecs, setCoverTransitionSecs] = React.useState(
+		settings.coverTransitionSecs,
+	);
+	const [coverFollowCrossfade, setCoverFollowCrossfade] = React.useState(
+		settings.coverFollowCrossfade,
+	);
+	const coverStatus = useCoverStatus();
 	const [backdropStyle, setBackdropStyle] = React.useState(
 		settings.backdropStyle,
 	);
@@ -273,6 +333,11 @@ export const Settings = () => {
 	};
 	const AnySwitch =
 		LunaSwitchSetting as unknown as React.ComponentType<AnySwitchProps>;
+	// MUI's Link props don't resolve here
+	const Link = LunaLink as unknown as React.ComponentType<{
+		href: string;
+		children: React.ReactNode;
+	}>;
 
 	return (
 		<LunaSettings>
@@ -1068,6 +1133,65 @@ export const Settings = () => {
 					}}
 				/>
 			)}
+			{(() => {
+				const { supported, crossfade, dj } = coverStatus;
+				return (
+					<>
+						<Locked
+							locked={dj}
+							hint={dj ? 'Please disable "Cover Transitions" in DJ by Vis' : null}
+						>
+							<AnySwitch
+								title="Cover Transitions"
+								desc="The new cover ripples across the old one. Based on the DJ plugin cover transitions by visiuun <3"
+								checked={coverTransitions && !dj}
+								onChange={(_: unknown, checked: boolean) => {
+									settings.coverTransitions = checked;
+									setCoverTransitions(checked);
+									window.updateCoverTransitions?.();
+									refreshBackdrop();
+								}}
+							/>
+						</Locked>
+						{coverTransitions && !dj && (
+							<>
+								<LunaNumberSetting
+									title="Transition Duration"
+									desc="Seconds the ripple takes when you skip or change songs (default = 3)"
+									min={1}
+									max={15}
+									step={0.5}
+									value={coverTransitionSecs}
+									onNumber={(value: number) => {
+										settings.coverTransitionSecs = value;
+										setCoverTransitionSecs(value);
+									}}
+								/>
+								<Locked
+									locked={!supported}
+									hint={
+										!supported
+											? `Crossfade is unsupported on ${nativeClientName()}`
+											: !crossfade.enabled
+												? "Crossfade is disabled in your tidal settings!"
+												: null
+									}
+								>
+									<AnySwitch
+										title="Follow Crossfade"
+										desc="Crossfades ripple in sync with TIDAL's crossfade length"
+										checked={coverFollowCrossfade && supported}
+										onChange={(_: unknown, checked: boolean) => {
+											settings.coverFollowCrossfade = checked;
+											setCoverFollowCrossfade(checked);
+										}}
+									/>
+								</Locked>
+							</>
+						)}
+					</>
+				);
+			})()}
 			{backdropEnabled && (
 				<>
 					<LunaNumberSetting

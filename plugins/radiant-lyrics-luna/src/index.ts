@@ -25,6 +25,7 @@ import {
 	romanizeLyrics as romanizeLyricsApi,
 } from "./api";
 import { KawarpLayer } from "./backdrop";
+import { CoverSwap } from "./cover-swap/art-wave";
 import {
 	AnimatedArtworkLayer,
 	ART_TILE_SELECTOR,
@@ -1350,6 +1351,18 @@ const updateAnimatedArtwork = async (): Promise<void> => {
 	await animatedArtworkLayer.setTrack(target, artworkKey(target));
 };
 
+// MARKER: Cover Transitions
+// Crossfade started so ripple the backdrops too <3
+let coverTransitions: CoverSwap | null = new CoverSwap((coverUrl, endsAt) => {
+	if (!settings.backdropEnabled) return;
+	// Same URL as the DOM (no double swap)
+	const src = coverUrl.replace(/\d+x\d+/, "160x160");
+	currentCoverSrc = src;
+	kawarpLayers.global?.crossfadeTo(src, endsAt);
+	kawarpLayers.nowPlaying?.crossfadeTo(src, endsAt);
+});
+(window as any).updateCoverTransitions = (): void => coverTransitions?.refresh();
+
 (window as any).updateAnimatedArtwork = updateAnimatedArtwork;
 (window as any).updateAnimatedArtworkRate = (): void =>
 	animatedArtworkLayer?.refresh();
@@ -1393,6 +1406,8 @@ queueMicrotask(() => void updateAnimatedArtwork());
 
 // Cleanups
 unloads.add(() => {
+	coverTransitions?.dispose();
+	coverTransitions = null;
 	animatedArtworkLayer?.dispose();
 	animatedArtworkLayer = null;
 	cachedNowPlayingPanel = null;

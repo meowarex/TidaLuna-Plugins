@@ -1199,6 +1199,13 @@ body.rl-owns-lyric-scroll [class*="_syncButtonContainer_"] {
 	opacity: 1;
 }
 
+/* Cover ripple over the artwork */
+.rl-art-wave {
+	position: absolute;
+	z-index: 2;
+	pointer-events: none;
+}
+
 /* Hide the Overlay Scrollbar (people just use mouse scroll) */
 .os-scrollbar {
 	display: none !important;

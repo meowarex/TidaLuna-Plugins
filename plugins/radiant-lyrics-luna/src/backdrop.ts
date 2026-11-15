@@ -4,6 +4,15 @@
 // Imported @ 1.2.0
 import { Kawarp, type KawarpOptions } from "@kawarp/core";
 import { settings } from "./Settings";
+import {
+	type BackdropWave,
+	KAWARP_BLEND_MS,
+	mountBackdropWave,
+	setTransitionMs,
+	stepBackdropWave,
+	unmountBackdropWave,
+} from "./cover-swap/backdrop-wave";
+import { coverTransitionMs, coverTransitionsActive } from "./cover-swap/art-wave";
 
 /** kawarp wants real units none if this fake luna slop (love you @inrixia <3) */
 const getLiveOptions = (): KawarpOptions => {
@@ -38,8 +47,11 @@ const CEILING_AT_MIN_STRENGTH = 0.9;
 const CEILING_AT_MAX_STRENGTH = 0.15;
 // Seconds to coast to a stop (linear)
 const RAMP_SECONDS = 1.8;
-// Render past the cover crossfade (1000ms)
+// Render past the crossfade (or the ripple)
 const CROSSFADE_RENDER_MS = 1400;
+const CROSSFADE_RENDER_EXTRA_MS = 400;
+// Shortest ripple
+const MIN_CROSSFADE_MS = 300;
 
 /** Mean luma of the art (measure source, not the moving canvas) */
 let sampleCtx: CanvasRenderingContext2D | null = null;
@@ -106,6 +118,10 @@ export class KawarpLayer {
 	// Eased 0-1
 	private speedFactor = 1;
 	private transitionUntil = 0;
+	// Cover Transitions wave (swapped into kawarp)
+	private wave: BackdropWave | null = null;
+	// When the running crossfade ends (ms)
+	private crossfadeEndsAt = 0;
 
 	constructor(host: HTMLElement, id: string, zIndex: string) {
 		this.host = host;
@@ -140,11 +156,13 @@ export class KawarpLayer {
 		event.preventDefault();
 		this.running = false;
 		this.kawarp = null;
+		this.wave = null;
 		this.appliedOptions = "";
 	};
 
 	private onContextRestored = (): void => {
 		this.kawarp = null;
+		this.wave = null;
 		this.appliedOptions = "";
 		this.failed = false;
 		const src = this.currentSrc;
@@ -207,6 +225,8 @@ export class KawarpLayer {
 			this.appliedOptions = serialized;
 		}
 
+		this.syncWave(engine);
+
 		const opacity = String(settings.backdropOpacity / 100);
 		if (this.canvas.style.opacity !== opacity)
 			this.canvas.style.opacity = opacity;
@@ -242,10 +262,7 @@ export class KawarpLayer {
 			}
 			try {
 				this.coverLuminance = measureLuminance(bitmap);
-				engine.loadImageElement(bitmap);
-				this.transitionUntil =
-					performance.now() + CROSSFADE_RENDER_MS;
-				this.ensureLoop();
+				this.swapIn(engine, () => engine.loadImageElement(bitmap));
 			} finally {
 				bitmap.close();
 			}
@@ -257,15 +274,14 @@ export class KawarpLayer {
 				const img = await loadCoverElement(src);
 				if (token !== this.loadToken || this.kawarp !== engine) return;
 				this.coverLuminance = measureLuminance(img);
-				engine.loadImageElement(img);
-				this.transitionUntil = performance.now() + CROSSFADE_RENDER_MS;
-				this.ensureLoop();
+				this.swapIn(engine, () => engine.loadImageElement(img));
 				this.updateBrightness();
 			} catch {
 				try {
 					if (token !== this.loadToken || this.kawarp !== engine) return;
 					// Last resort (Darkening is unavailable)
 					this.coverLuminance = null;
+					setTransitionMs(engine, this.transitionMs());
 					await engine.loadImage(src);
 					this.updateBrightness();
 				} catch {
@@ -274,6 +290,40 @@ export class KawarpLayer {
 				}
 			}
 		}
+	}
+
+	// Wave in or out with the setting
+	private syncWave(engine: Kawarp): void {
+		const want = coverTransitionsActive();
+		if (want && !this.wave) this.wave = mountBackdropWave(engine);
+		else if (!want && this.wave) {
+			unmountBackdropWave(engine, this.wave);
+			this.wave = null;
+		}
+	}
+
+	// Crossfade started so ripple to the next cover
+	crossfadeTo(src: string, endsAt: number): void {
+		this.crossfadeEndsAt = endsAt;
+		this.apply(src);
+	}
+
+	// How long the next cover change takes
+	private transitionMs(): number {
+		const left = this.crossfadeEndsAt - performance.now();
+		this.crossfadeEndsAt = 0;
+		if (!this.wave) return KAWARP_BLEND_MS;
+		return left > 0 ? Math.max(MIN_CROSSFADE_MS, left) : coverTransitionMs();
+	}
+
+	// Swap the cover in (rippling) <3
+	private swapIn(engine: Kawarp, load: () => void): void {
+		const ms = this.transitionMs();
+		setTransitionMs(engine, ms);
+		load();
+		this.transitionUntil =
+			performance.now() + Math.max(CROSSFADE_RENDER_MS, ms + CROSSFADE_RENDER_EXTRA_MS);
+		this.ensureLoop();
 	}
 
 	/** Contrast & auto-darken use canvas itself so for once no need for a million elements <3 */
@@ -345,6 +395,7 @@ export class KawarpLayer {
 		}
 
 		this.shaderTime += dt * (settings.backdropSpeed / 100) * this.speedFactor;
+		if (this.wave) stepBackdropWave(this.kawarp, this.wave, now);
 		this.kawarp.renderFrame(this.shaderTime);
 
 		// Keep rendering while a track's crossfade is still resolving (NOT audio crossfade btw [it's the fading of cover arts])
@@ -392,6 +443,9 @@ export class KawarpLayer {
 			"webglcontextrestored",
 			this.onContextRestored as EventListener,
 		);
+		// Free blend program (kawarp frees its own)
+		if (this.kawarp && this.wave) unmountBackdropWave(this.kawarp, this.wave);
+		this.wave = null;
 		this.kawarp?.dispose();
 		this.kawarp = null;
 		this.canvas.remove();
