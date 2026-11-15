@@ -795,9 +795,15 @@ body.rl-integrated-seekbar [data-test="footer-player"] [class*="playerContent"] 
 
 /* Switch from !important to specify classes (fixes _hasCues_) */
 .rl-wbw-container .rl-wbw-word,
+.rl-wbw-container .rl-wbw-syl-group,
 .rl-wbw-active [data-test="lyrics-intro"] {
 	transform: none;
 	filter: none;
+}
+
+/* Tidal's _hasCues_ span blur hits word groups too */
+.rl-wbw-container .rl-wbw-syl-group {
+	transition: none;
 }
 
 .rl-wbw-container .rl-wbw-word {
@@ -1303,4 +1309,9 @@ body.rl-owns-lyric-scroll [class*="_syncButtonContainer_"] {
 /* Lyrics API off = no flush button */
 body.rl-api-off .flush-lyrics-button {
 	display: none !important;
+}
+
+/* First line focus pad (padFirstLine) */
+.rl-wbw-active > [data-test="lyrics-text"] {
+	padding-top: var(--rl-top-pad, 0px);
 }

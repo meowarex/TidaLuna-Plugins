@@ -3739,8 +3739,9 @@ const applyInactiveBlurState = (
 	for (const line of lines) {
 		line.el.classList.remove("rl-pos-1", "rl-pos-2", "rl-pos-3", "rl-gap-hold");
 	}
-	if (holdLastActive && primaryLineIdx >= 0 && primaryLineIdx < lines.length) {
-		lines[primaryLineIdx].el.classList.add("rl-gap-hold");
+	if (holdLastActive) {
+		if (activeIndex >= 0 && activeIndex < lines.length)
+			lines[activeIndex].el.classList.add("rl-gap-hold");
 		return;
 	}
 	if (activeIndex < 0) return;
@@ -3755,13 +3756,24 @@ const applyInactiveBlurState = (
 
 // Reapply active state after a rebuild, without transitions
 const applyActiveLineStateNoTransition = (): void => {
-	if (primaryLineIdx < 0 || activeLineIdxs.size === 0 || lines.length === 0) return;
+	if (lines.length === 0) return;
 
 	const effectiveStyle = getLyricsStyle();
 	const isSyl = effectiveStyle === 2;
 	const isLineStyle = effectiveStyle === 0;
 	const CLS_ACTIVE = isSyl ? "rl-syl-active" : "rl-wbw-active";
 	const CLS_FINISHED = isSyl ? "rl-syl-finished" : "rl-wbw-finished";
+
+	// Instrumental counts as a line, everything before goes white
+	if (primaryLineIdx < 0 || activeLineIdxs.size === 0) {
+		const nowMs = getPlaybackMs();
+		for (const line of lines) {
+			if (line.startMs > nowMs) continue;
+			for (const w of line.words) w.el.classList.add(CLS_FINISHED);
+			for (const w of line.bgWords) w.el.classList.add(CLS_FINISHED);
+		}
+		return;
+	}
 
 	// Mark words on past lines as finished (they render unstyled otherwise)
 	for (let li = 0; li < primaryLineIdx && li < lines.length; li++) {
@@ -3922,9 +3934,10 @@ const updateTidalFollowActiveLine = (): void => {
 		if (scrollSynced) {
 			lockScroll(scrollParent);
 			hookUserScroll(scrollParent);
+			padFirstLine(scrollParent);
 			const lineRect = newLine.el.getBoundingClientRect();
 			const parentRect = scrollParent.getBoundingClientRect();
-			const targetOffset = parentRect.height * 0.2;
+			const targetOffset = parentRect.height * FOCUS_AT;
 			const scrollTarget =
 				scrollParent.scrollTop + (lineRect.top - parentRect.top) - targetOffset;
 			const sequential = prevPrimary >= 0;
@@ -4177,6 +4190,25 @@ const unlockScroll = (): void => {
 	savedScrollBy = null;
 };
 
+// MARKER: First line focus pad
+//   Pads the top so line one skips the fade
+const FOCUS_AT = 0.2;
+let paddedFor: LineEntry[] | null = null;
+
+const padFirstLine = (scroller: HTMLElement): void => {
+	const first = lines.find((l) => !l.el.classList.contains("rl-wbw-spacer"))?.el;
+	const host = first?.closest(".rl-wbw-active") as HTMLElement | null;
+	if (!first || !host || scroller.clientHeight === 0) return;
+	const current = Number.parseFloat(host.style.getPropertyValue("--rl-top-pad")) || 0;
+	const natural =
+		first.getBoundingClientRect().top -
+		scroller.getBoundingClientRect().top +
+		scroller.scrollTop -
+		current;
+	const pad = Math.max(0, Math.round(scroller.clientHeight * FOCUS_AT - natural));
+	if (Math.abs(pad - current) > 1) host.style.setProperty("--rl-top-pad", `${pad}px`);
+};
+
 // Scroll bypassing scroll lock (probably not the best way to do this)
 const scrollTo = (parent: HTMLElement, options: ScrollToOptions): void => {
 	scrollAllowed = true;
@@ -4190,9 +4222,10 @@ const scrollToActiveLine = (): void => {
 	const line = lines[primaryLineIdx];
 	const scroller = findScroller(line.el);
 	lockScroll(scroller);
+	padFirstLine(scroller);
 	const lineRect = line.el.getBoundingClientRect();
 	const parentRect = scroller.getBoundingClientRect();
-	const targetOffset = parentRect.height * 0.2;
+	const targetOffset = parentRect.height * FOCUS_AT;
 	const scrollTarget =
 		scroller.scrollTop + (lineRect.top - parentRect.top) - targetOffset;
 	clearScrollAnim();
@@ -4208,19 +4241,22 @@ const resync = (): void => {
 	sylLog("[RL-Syllable] Scroll resynced");
 };
 
+// User scrolled, stop following until sync is pressed
+const unsyncLyricScroll = (): void => {
+	if (!scrollSynced) return;
+	setScrollSynced(false);
+	clearScrollAnim();
+	if (settings.blurInactive) {
+		clearInactiveBlurState();
+	}
+	hookSyncButton();
+	sylLog("[RL-Syllable] User scrolled — auto-scroll unhooked");
+};
+
 // Hook user scroll
 const hookUserScroll = (parent: HTMLElement): void => {
 	unhookUserScroll();
-	const onUserScroll = () => {
-		if (!scrollSynced) return;
-		setScrollSynced(false);
-		clearScrollAnim();
-		if (settings.blurInactive) {
-			clearInactiveBlurState();
-		}
-		hookSyncButton();
-		sylLog("[RL-Syllable] User scrolled — auto-scroll unhooked");
-	};
+	const onUserScroll = unsyncLyricScroll;
 	parent.addEventListener("wheel", onUserScroll, { passive: true });
 	parent.addEventListener("touchmove", onUserScroll, { passive: true });
 	userScrollListener = () => {
@@ -4290,6 +4326,10 @@ const startTickLoop = (): void => {
 		unloads,
 		() => {
 			if (!isActive || lines.length === 0) return;
+			if (paddedFor !== lines) {
+				paddedFor = lines;
+				padFirstLine(findScroller(lines[0].el));
+			}
 
 			const nowMs = getPlaybackMs();
 			const effectiveStyle = getLyricsStyle();
@@ -4338,8 +4378,10 @@ const startTickLoop = (): void => {
 						lines[li].bgWords.length > 0
 							? [...lines[li].words, ...lines[li].bgWords]
 							: lines[li].words;
+					// In a break, every line already started is done
+					const passed = newPrimary >= 0 ? li < newPrimary : lines[li].startMs <= nowMs;
 					for (const w of allEntries) {
-						if (li < newPrimary) {
+						if (passed) {
 							w.el.classList.remove(CLS_ACTIVE);
 							if (isSyl) w.el.style.animation = "";
 							if (!w.el.classList.contains(CLS_FINISHED))
@@ -4426,7 +4468,23 @@ const startTickLoop = (): void => {
 
 			// instrumental gaps, keep the last-active line unblurred
 			if (settings.blurInactive && newActiveSet.size === 0) {
-				applyInactiveBlurState(primaryLineIdx, true, newActiveSet);
+				// Scrubbed into a gap, hold the last passed line
+				let held = primaryLineIdx;
+				if (held < 0) {
+					for (let i = lines.length - 1; i >= 0; i--) {
+						if (!lines[i].isBg && lines[i].startMs <= nowMs) {
+							held = i;
+							break;
+						}
+					}
+				}
+				if (held < 0) {
+					// Before the first lyric, keep it all sharp
+					blurActivated = false;
+					clearInactiveBlurState();
+				} else {
+					applyInactiveBlurState(held, true, newActiveSet);
+				}
 			}
 
 			activeLineIdxs = newActiveSet;
@@ -4441,9 +4499,10 @@ const startTickLoop = (): void => {
 				if (scrollSynced) {
 					lockScroll(scrollParent);
 					hookUserScroll(scrollParent);
+					padFirstLine(scrollParent);
 					const lineRect = newLine.el.getBoundingClientRect();
 					const parentRect = scrollParent.getBoundingClientRect();
-					const targetOffset = parentRect.height * 0.2;
+					const targetOffset = parentRect.height * FOCUS_AT;
 					const scrollTarget =
 						scrollParent.scrollTop +
 						(lineRect.top - parentRect.top) -
