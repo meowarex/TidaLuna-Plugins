@@ -73,7 +73,15 @@ export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	allowAI: true,
 	// Sylla makes missing lyrics & retimes Line lyrics (needs allowAI)
 	radiantAI: true,
-	syllableStyle: 0, // MARKER: Syllable animations SETTINGS (WIP coming uhh.. later)
+	// Syllables.style = "Standard" | "Legacy" (console only)
+	syllableLook: "Standard" as "Standard" | "Legacy",
+	// Dots during long instrumental breaks
+	showInstrumentalDots: true,
+	// Words lift as they're sung <3
+	risingWords: true,
+	// Syllables.style.ease = true/false (console only)
+    syllableEase: false,
+	// Syllables.log = true/false (console only)
 	syllableLogging: false,
 	// Playback clock calibration in ms (i assume Lunar will break playback one day since MPV is wierd so i added this for that)
 	lyricsOffsetMs: 0,
@@ -272,6 +280,10 @@ export const Settings = () => {
 	const [bubbledLyrics, setBubbledLyrics] = React.useState(
 		settings.bubbledLyrics,
 	);
+	const [instrumentalDots, setInstrumentalDots] = React.useState(
+		settings.showInstrumentalDots,
+	);
+	const [risingWords, setRisingWords] = React.useState(settings.risingWords);
 	const [qualityProgressColor, setQualityProgressColor] = React.useState(
 		settings.qualityProgressColor,
 	);
@@ -478,6 +490,30 @@ export const Settings = () => {
 					}
 				}}
       />
+			<AnySwitch
+				title="Instrumental Dots"
+				desc="Dots that fill up during instrumental breaks"
+				checked={instrumentalDots}
+				onChange={(_: unknown, checked: boolean) => {
+					settings.showInstrumentalDots = checked;
+					setInstrumentalDots(checked);
+					if (window.updateLyricsStyle) {
+						window.updateLyricsStyle();
+					}
+				}}
+			/>
+			<AnySwitch
+				title="Rising Words"
+				desc="Words lift as they're sung, and long notes grow and glow letter by letter (Syllable style)"
+				checked={risingWords}
+				onChange={(_: unknown, checked: boolean) => {
+					settings.risingWords = checked;
+					setRisingWords(checked);
+					if (window.updateLyricsStyle) {
+						window.updateLyricsStyle();
+					}
+				}}
+			/>
       			{lyricsApi && (
 				<>
 					<AnySwitch

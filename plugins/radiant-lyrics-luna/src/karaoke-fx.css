@@ -1,0 +1,191 @@
+/* MARKER: Karaoke FX CSS */
+
+.rl-wbw-container.rl-kf {
+	--rl-kf-lit: var(--cl-glow1, #fff);
+	--rl-kf-dim: rgba(255, 255, 255, 0.4);
+	/* Lift height */
+	--rl-kf-lift: -0.088em;
+}
+
+/* Words move as one */
+.rl-wbw-container.rl-kf .rl-kf-word {
+	display: inline-block;
+	transform-origin: 50% 80%;
+}
+
+/* Painted pieces (beats the syllable wipe styles) */
+.rl-wbw-container.rl-kf .rl-kf-piece {
+	-webkit-text-fill-color: var(--rl-kf-dim) !important;
+	background-image: none !important;
+	background-color: transparent !important;
+	animation: none !important;
+	transition: none !important;
+	text-shadow: none !important;
+	filter: none !important;
+}
+
+.rl-wbw-container.rl-kf .rl-kf-piece.rl-kf-lit {
+	-webkit-text-fill-color: var(--rl-kf-lit) !important;
+}
+
+/* One soft edge across the word */
+.rl-wbw-container.rl-kf .rl-kf-piece.rl-kf-wiping {
+	-webkit-text-fill-color: transparent !important;
+	background-color: var(--rl-kf-dim) !important;
+	background-image: linear-gradient(
+		90deg,
+		var(--rl-kf-lit) 0%,
+		var(--rl-kf-lit) calc(100% - var(--rl-kf-soft, 0.75em)),
+		transparent 100%
+	) !important;
+	background-repeat: no-repeat !important;
+	-webkit-background-clip: text !important;
+	background-clip: text !important;
+}
+
+.rl-wbw-container.rl-kf .rl-kf-piece.rl-kf-wiping.rl-kf-rtl {
+	background-image: linear-gradient(
+		-90deg,
+		var(--rl-kf-lit) 0%,
+		var(--rl-kf-lit) calc(100% - var(--rl-kf-soft, 0.75em)),
+		transparent 100%
+	) !important;
+}
+
+/* Each letter's slice of the syllable wipe */
+.rl-wbw-container.rl-kf .rl-kf-piece.rl-kf-slice.rl-kf-wiping {
+	-webkit-text-fill-color: transparent !important;
+	background-color: transparent !important;
+	background-image:
+		linear-gradient(90deg, transparent 0%, var(--rl-kf-lit) 50%, transparent 100%),
+		linear-gradient(90deg, var(--rl-kf-lit) 100%, transparent 100%),
+		linear-gradient(90deg, var(--rl-kf-dim), var(--rl-kf-dim)) !important;
+	background-repeat: no-repeat !important;
+	-webkit-background-clip: text !important;
+	background-clip: text !important;
+}
+
+/* Split syllables let their letters paint */
+.rl-wbw-container.rl-kf .rl-kf-split {
+	background: none !important;
+	color: transparent !important;
+	-webkit-text-fill-color: transparent !important;
+	animation: none !important;
+	text-shadow: none !important;
+}
+
+/* Wrapper moves, letter paints (no clip edges) */
+.rl-wbw-container.rl-kf .rl-kf-glyphbox {
+	position: relative;
+	display: inline-block;
+	vertical-align: baseline;
+	transform-origin: 50% 80%;
+	/* Tidal's _hasCues_ span rule hits these too */
+	transform: none;
+	filter: none;
+	transition: none;
+	opacity: 1 !important;
+}
+
+.rl-wbw-container.rl-kf .rl-kf-glyph {
+	display: inline-block;
+	white-space: break-spaces;
+	font-variant-ligatures: none;
+	font-feature-settings: "liga" 0;
+	padding-inline: 0.04em;
+	margin-inline: -0.04em;
+	background-origin: content-box;
+	transform: none;
+	opacity: 1 !important;
+}
+
+.rl-wbw-line-active .rl-kf-glyphbox {
+	will-change: transform;
+}
+
+/* Glow (only opacity animates) */
+.rl-wbw-container.rl-kf .rl-kf-glyphbox[data-letter]::after {
+	content: attr(data-letter);
+	position: absolute;
+	inset: 0;
+	padding-inline: 0;
+	pointer-events: none;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	text-shadow: 0 0 0.3em var(--rl-kf-lit);
+	opacity: 0;
+}
+
+/* Stays lifted after the spring */
+.rl-wbw-container.rl-kf .rl-kf-word.rl-kf-raised:not(.rl-kf-glyphed),
+.rl-wbw-container.rl-kf .rl-kf-word.rl-kf-raised .rl-kf-glyphbox {
+	transform: translate3d(0, var(--rl-kf-lift), 0);
+}
+
+/* MARKER: Karaoke FX background vocals */
+/* Smaller stacked bg vocals that rise in <3 */
+.rl-wbw-container.rl-kf-std .rl-wbw-bg-container {
+	--rl-kf-lit: color-mix(in srgb, var(--cl-glow1, #fff) 50%, #888888);
+	--rl-kf-dim: color-mix(in srgb, rgba(255, 255, 255, 0.4) 50%, #888888);
+	font-size: 0.65em;
+	line-height: 1.22;
+	padding-top: 0.08em;
+	padding-bottom: 0.14em;
+	transform: translateY(6px) scale(0.96);
+	transform-origin: left center;
+	transition:
+		max-height 450ms cubic-bezier(0.22, 1, 0.36, 1),
+		opacity 450ms cubic-bezier(0.22, 1, 0.36, 1),
+		transform 450ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rl-wbw-container.rl-kf-std .rl-wbw-line.rl-wbw-line-active .rl-wbw-bg-container {
+	transform: none;
+	transition-duration: 650ms;
+}
+
+.rl-wbw-container.rl-kf-std .rl-wbw-line.rl-singer-right .rl-wbw-bg-container,
+.rl-wbw-container.rl-kf-std.rl-rtl .rl-wbw-line:not(.rl-singer-right) .rl-wbw-bg-container {
+	transform-origin: right center;
+}
+
+/* MARKER: Instrumental dots */
+/* Dots fade in, fill up, fade out <3 */
+.rl-kf-break {
+	display: flex;
+	align-items: center;
+	height: 100%;
+	padding-inline: var(--rl-line-shift, 20px);
+	font-size: calc(40px * var(--rl-font-scale, 1));
+	opacity: 0;
+	transition: opacity 400ms ease;
+	pointer-events: none;
+}
+
+.rl-rtl .rl-kf-break {
+	justify-content: flex-end;
+}
+
+.rl-kf-break.rl-kf-break-on {
+	opacity: 1;
+}
+
+.rl-kf-break.rl-kf-break-off {
+	opacity: 0;
+	transition-duration: 350ms;
+}
+
+.rl-kf-dots {
+	display: flex;
+	align-items: center;
+}
+
+.rl-kf-dot {
+	width: 0.4em;
+	height: 0.4em;
+	margin: 0 0.08em;
+	border-radius: 50%;
+	background-color: var(--cl-glow1, #fff);
+	opacity: 0.25;
+	transition: opacity 120ms linear;
+}
