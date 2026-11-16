@@ -474,12 +474,16 @@ baseStyleTag.css = `${baseStyles}\n${backdropStylesCss}\n${karaokeFxCss}`;
 const updateRadiantLyricsTextGlow = function (): void {
 	const root = document.documentElement;
 	if (settings.lyricsGlowEnabled) {
+		// 20 = the grow word glow, 0 = none
+		const amount = Math.max(0, Number(settings.textGlow) || 0) / 20;
+		root.style.setProperty("--rl-glow-alpha", `${Math.min(100, 45 * amount).toFixed(1)}%`);
+		root.style.setProperty("--rl-glow-blur", `${(0.3 * Math.min(2.5, 0.6 + 0.4 * amount)).toFixed(3)}em`);
+		// Room so the glow doesn't clip
 		root.style.setProperty("--rl-glow-outer", `${settings.textGlow}px`);
-		root.style.setProperty("--rl-glow-inner", "2px");
 		lyricsGlowStyleTag.css = lyricsGlow;
 	} else {
+		root.style.setProperty("--rl-glow-alpha", "0%");
 		root.style.setProperty("--rl-glow-outer", "0px");
-		root.style.setProperty("--rl-glow-inner", "0px");
 		lyricsGlowStyleTag.css = "";
 	}
 	root.style.setProperty("--rl-font-scale", `${settings.lyricsFontSize / 100}`);
@@ -3327,6 +3331,8 @@ const buildWordSpans = (): {
 				span.textContent = text;
 			}
 			forceStyle(span, WORD_SPAN_STYLE);
+			// Text for the wipe glow copy
+			span.dataset.rlGlow = span.textContent ?? "";
 			// Feather wipe by AI confidence SUPER WIP
 			if (confidence !== undefined) {
 				const feather = 0.55 + (1 - Math.max(0, Math.min(1, confidence))) * 1.3;

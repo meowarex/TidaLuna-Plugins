@@ -57,7 +57,7 @@ export const TRANSLATE_LANGUAGES = [
 
 export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	lyricsGlowEnabled: true,
-	textGlow: 20,
+	textGlow: 30,
 	lyricsStyle: 2,
 	lyricsFontSize: 100,
 	blurInactive: true,
@@ -426,7 +426,7 @@ export const Settings = () => {
 			{lyricsGlowEnabled && (
 				<LunaNumberSetting
 					title="Text Glow"
-					desc="Adjust the glow size of lyrics (0-100, default: 20)"
+					desc="How strong the lyrics glow is (0-100, default: 30)"
 					min={0}
 					max={100}
 					step={1}

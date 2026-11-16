@@ -1,19 +1,16 @@
 /* Text glow only (injected when Lyrics Glow is on) */
 
 /* MARKER: Lyrics glow CSS */
+/*   One soft glow (like the grow words) <3 */
 
 [data-test="now-playing-lyrics"] span[data-test="lyrics-line"][class*="_current_"] {
-	text-shadow:
-		0 0 var(--rl-glow-inner, 2px) var(--cl-glow1, #fff),
-		/* biome-ignore lint: Required to override app glow strength */
-		0 0 var(--rl-glow-outer, 20px) var(--cl-glow2, #fff) !important;
+	/* biome-ignore lint: Required to override app glow strength */
+	text-shadow: 0 0 var(--rl-glow-blur, 0.3em) color-mix(in srgb, var(--cl-glow1, #fff) var(--rl-glow-alpha, 45%), transparent) !important;
 }
 
 [data-test="now-playing-lyrics"] span[data-test="lyrics-line"]:hover {
-	text-shadow:
-		0 0 var(--rl-glow-inner, 2px) lightgray,
-		/* biome-ignore lint: Hover glow should override defaults */
-		0 0 var(--rl-glow-outer, 20px) lightgray !important;
+	/* biome-ignore lint: Hover glow should override defaults */
+	text-shadow: 0 0 var(--rl-glow-blur, 0.3em) color-mix(in srgb, lightgray var(--rl-glow-alpha, 45%), transparent) !important;
 }
 
 .rl-wbw-line:not(.rl-wbw-line-active) > .rl-wbw-word:hover,
@@ -26,15 +23,90 @@
 .rl-wbw-line:not(.rl-wbw-line-active)
 	.rl-wbw-main
 	.rl-wbw-word.rl-wbw-word-hover {
-	text-shadow:
-		0 0 var(--rl-glow-inner, 2px) lightgray,
-		/* biome-ignore lint: Hover glow should override defaults */
-		0 0 var(--rl-glow-outer, 20px) lightgray !important;
+	/* biome-ignore lint: Hover glow should override defaults */
+	text-shadow: 0 0 var(--rl-glow-blur, 0.3em) color-mix(in srgb, lightgray var(--rl-glow-alpha, 45%), transparent) !important;
 }
 
 .rl-wbw-word.rl-wbw-active {
-	text-shadow:
-		0 0 var(--rl-glow-inner, 2px) var(--cl-glow1, #fff),
-		/* biome-ignore lint: Glow priority for active word */
-		0 0 var(--rl-glow-outer, 20px) var(--cl-glow2, #fff) !important;
+	/* biome-ignore lint: Glow priority for active word */
+	text-shadow: 0 0 var(--rl-glow-blur, 0.3em) color-mix(in srgb, var(--cl-glow1, #fff) var(--rl-glow-alpha, 45%), transparent) !important;
+}
+
+/* MARKER: Syllable wipe glow */
+/*   Only the lit bits glow, rides the wipe <3 */
+
+.rl-wbw-container .rl-wbw-word[data-rl-glow],
+.rl-wbw-container .rl-kf-glyph[data-rl-glow] {
+	position: relative;
+}
+
+/* Words stack in reading order (next word sits on top) */
+.rl-wbw-container.rl-kf .rl-kf-word {
+	position: relative;
+	z-index: 0;
+}
+
+/* Glow copy of the text, sits behind it */
+.rl-wbw-word[data-rl-glow]:not(.rl-kf-split, .rl-kf-piece):is(.rl-syl-active, .rl-syl-finished)::before,
+.rl-kf-piece[data-rl-glow]:is(.rl-kf-wiping, .rl-kf-lit)::before {
+	content: attr(data-rl-glow);
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	padding: inherit;
+	white-space: pre;
+	text-align: left;
+	pointer-events: none;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	background-color: transparent;
+	background-repeat: no-repeat;
+	background-origin: inherit;
+	-webkit-background-clip: text;
+	background-clip: text;
+	/* Half blur = same size as text-shadow */
+	filter: drop-shadow(0 0 calc(var(--rl-glow-blur, 0.3em) / 2) color-mix(in srgb, var(--cl-glow1, #fff) var(--rl-glow-alpha, 45%), transparent));
+	transition: opacity 0.6s ease;
+}
+
+/* Mid wipe: same edge as the text, minus the dim bit */
+.rl-wbw-word[data-rl-glow]:not(.rl-kf-split, .rl-kf-piece).rl-syl-active::before,
+.rl-kf-piece.rl-kf-slice[data-rl-glow].rl-kf-wiping::before {
+	background-image:
+		linear-gradient(90deg, transparent 0%, var(--cl-glow1, #fff) 50%, transparent 100%),
+		linear-gradient(90deg, var(--cl-glow1, #fff) 100%, transparent 100%);
+	background-size: inherit;
+	background-position: inherit;
+}
+
+/* Eased sweep (.ease) */
+.rl-kf-piece:not(.rl-kf-slice)[data-rl-glow].rl-kf-wiping::before {
+	background-image: linear-gradient(
+		90deg,
+		var(--cl-glow1, #fff) 0%,
+		var(--cl-glow1, #fff) calc(100% - var(--rl-kf-soft, 0.75em)),
+		transparent 100%
+	);
+	background-size: inherit;
+	background-position: inherit;
+}
+
+.rl-kf-piece.rl-kf-rtl:not(.rl-kf-slice)[data-rl-glow].rl-kf-wiping::before {
+	background-image: linear-gradient(
+		-90deg,
+		var(--cl-glow1, #fff) 0%,
+		var(--cl-glow1, #fff) calc(100% - var(--rl-kf-soft, 0.75em)),
+		transparent 100%
+	);
+}
+
+/* Sung: fully lit */
+.rl-wbw-word[data-rl-glow]:not(.rl-kf-split, .rl-kf-piece).rl-syl-finished::before,
+.rl-kf-piece[data-rl-glow].rl-kf-lit::before {
+	background-image: linear-gradient(var(--cl-glow1, #fff), var(--cl-glow1, #fff));
+}
+
+/* Line's done, glow fades out */
+.rl-wbw-line:not(.rl-wbw-line-active) [data-rl-glow]::before {
+	opacity: 0;
 }

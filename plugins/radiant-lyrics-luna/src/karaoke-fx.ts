@@ -179,6 +179,7 @@ export const buildMotionWord = (
 			// Sweep piece or syllable slice
 			ch.className = opts.sweep ? "rl-kf-glyph rl-kf-piece" : "rl-kf-glyph rl-kf-piece rl-kf-slice";
 			ch.textContent = letter;
+			ch.dataset.rlGlow = letter;
 			wrap.appendChild(ch);
 			syl.el.appendChild(wrap);
 			letterBoxes.push(wrap);
