@@ -77,6 +77,10 @@ const SOFT_LONG_EXTRA_EM = 0.45;
 const LIFT_MS = 2000;
 // Only fix drift bigger than this
 const SLACK_MS = 200;
+// Line's done, words settle back down <3
+const FALL_MS = 700;
+const FALL_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+const GLOW_FADE_MS = 300;
 // Breaks this long get dots
 export const BREAK_DOTS_MIN_MS = 7000;
 const BREAK_FADE_MS = 350;
@@ -175,6 +179,7 @@ export const buildMotionWord = (
 			// Sweep piece or syllable slice
 			ch.className = opts.sweep ? "rl-kf-glyph rl-kf-piece" : "rl-kf-glyph rl-kf-piece rl-kf-slice";
 			ch.textContent = letter;
+			ch.dataset.rlGlow = letter;
 			wrap.appendChild(ch);
 			syl.el.appendChild(wrap);
 			letterBoxes.push(wrap);
@@ -264,8 +269,16 @@ export class KaraokeFx {
 
 		if (full) {
 			for (const line of lines) for (const word of line.sung ?? []) this.paintWord(word, nowMs, true);
+			// Jumped, past lines just sit down
+			lines.forEach((line, idx) => {
+				if (!active.has(idx)) for (const word of line.sung ?? []) this.lower(word, false);
+			});
 		} else {
-			for (const idx of this.live) if (!active.has(idx)) this.paintLine(lines[idx], nowMs);
+			for (const idx of this.live) {
+				if (active.has(idx)) continue;
+				this.paintLine(lines[idx], nowMs);
+				for (const word of lines[idx]?.sung ?? []) this.lower(word, true);
+			}
 			for (const idx of active) this.paintLine(lines[idx], nowMs);
 		}
 		this.live = new Set(active);
@@ -304,6 +317,54 @@ export class KaraokeFx {
 			else if ((anim as Animation & { rlLmEdge?: boolean }).rlLmEdge && word.phase === 1) this.setShade(word, 2);
 			anim.cancel();
 			this.running.delete(anim);
+			word.anims = word.anims.filter((a) => a !== anim);
+		};
+	}
+
+	// Drop lifted words from wherever they are
+	private lower(word: MotionWord, glide: boolean): void {
+		if (!word.target.classList.contains("rl-kf-raised")) return;
+		const movers = word.target.classList.contains("rl-kf-glyphed") ? word.letterBoxes : [word.target];
+		// Grab positions before stopping anything
+		const froms = glide ? movers.map((el) => getComputedStyle(el).transform) : [];
+		const glows = glide
+			? word.letterBoxes.map((el) => Number(getComputedStyle(el, "::after").opacity) || 0)
+			: [];
+
+		// Stop the lift / grow / glow (wipes keep going)
+		for (const anim of [...word.anims]) {
+			const fx = anim.effect as KeyframeEffect | null;
+			const moves = fx?.pseudoElement === "::after" || fx?.getKeyframes().some((k) => k.transform !== undefined);
+			if (!moves) continue;
+			anim.cancel();
+			this.running.delete(anim);
+			word.anims = word.anims.filter((a) => a !== anim);
+		}
+		this.setRaised(word, false);
+		if (!glide) return;
+
+		movers.forEach((el, i) => {
+			if (!froms[i] || froms[i] === "none") return;
+			this.untimed(word, el.animate([{ transform: froms[i] }, { transform: "none" }], { duration: FALL_MS, easing: FALL_EASE }));
+		});
+		word.letterBoxes.forEach((el, i) => {
+			if (!(glows[i] > 0.01)) return;
+			this.untimed(
+				word,
+				el.animate([{ opacity: glows[i] }, { opacity: 0 }], {
+					duration: GLOW_FADE_MS,
+					easing: "ease-out",
+					pseudoElement: "::after",
+				}),
+			);
+		});
+	}
+
+	// Runs on real time, not playback
+	private untimed(word: MotionWord, anim: Animation): void {
+		word.anims.push(anim);
+		anim.onfinish = () => {
+			anim.cancel();
 			word.anims = word.anims.filter((a) => a !== anim);
 		};
 	}

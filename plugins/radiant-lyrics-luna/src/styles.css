@@ -765,23 +765,9 @@ body.rl-integrated-seekbar [data-test="footer-player"] [class*="playerContent"] 
 		padding 0.7s ease-in-out;
 }
 
-/* Staggered scroll bounce animation (Bubbled Lyrics WIP) */
-@keyframes rl-scroll-bounce {
-	from {
-		translate: 0 var(--rl-scroll-delta);
-	}
-	to {
-		translate: 0 0;
-	}
-}
-
-.rl-wbw-line:not(.rl-scroll-animate) {
+/* Spring scroll lives in index.ts now */
+.rl-wbw-line {
 	animation: none;
-}
-
-.rl-scroll-animate {
-	animation: rl-scroll-bounce 400ms cubic-bezier(0.41, 0, 0.12, 0.99) both;
-	animation-delay: var(--rl-line-delay, 0ms);
 }
 
 /* Word span */

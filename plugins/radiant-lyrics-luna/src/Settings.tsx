@@ -57,7 +57,7 @@ export const TRANSLATE_LANGUAGES = [
 
 export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	lyricsGlowEnabled: true,
-	textGlow: 20,
+	textGlow: 30,
 	lyricsStyle: 2,
 	lyricsFontSize: 100,
 	blurInactive: true,
@@ -73,6 +73,8 @@ export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	allowAI: true,
 	// Sylla makes missing lyrics & retimes Line lyrics (needs allowAI)
 	radiantAI: true,
+	// Toasts: 0 = none, 1 = errors, 2 = all
+	toastLevel: 1,
 	// Syllables.style = "Standard" | "Legacy" (console only)
 	syllableLook: "Standard" as "Standard" | "Legacy",
 	// Dots during long instrumental breaks
@@ -325,6 +327,7 @@ export const Settings = () => {
 	const [radiantAI, setRadiantAI] = React.useState(
 		settings.radiantAI,
 	);
+	const [toastLevel, setToastLevel] = React.useState(settings.toastLevel);
 	React.useEffect(() => {
 		window.updateRadiantAISetting = (checked: boolean) =>
 			setRadiantAI(checked);
@@ -381,6 +384,20 @@ export const Settings = () => {
 					}}
 				/>
 			)}
+			{lyricsApi && allowAI && radiantAI && (
+				<LunaNumberSetting
+					title="Toasts"
+					desc="Popups at the bottom. 0 = None, 1 = Errors, 2 = All (default: 1)"
+					min={0}
+					max={2}
+					step={1}
+					value={toastLevel}
+					onNumber={(value: number) => {
+						settings.toastLevel = value;
+						setToastLevel(value);
+					}}
+				/>
+			)}
 			<AnySwitch
 				title="Lyrics API"
 				desc="Radiant Lyrics API & Sylla. Off uses TIDAL lyrics only"
@@ -409,7 +426,7 @@ export const Settings = () => {
 			{lyricsGlowEnabled && (
 				<LunaNumberSetting
 					title="Text Glow"
-					desc="Adjust the glow size of lyrics (0-100, default: 20)"
+					desc="How strong the lyrics glow is (0-100, default: 30)"
 					min={0}
 					max={100}
 					step={1}
