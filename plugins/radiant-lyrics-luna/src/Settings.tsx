@@ -73,6 +73,8 @@ export const settings = await ReactiveStore.getPluginStorage("RadiantLyrics", {
 	allowAI: true,
 	// Sylla makes missing lyrics & retimes Line lyrics (needs allowAI)
 	radiantAI: true,
+	// Toasts: 0 = none, 1 = errors, 2 = all
+	toastLevel: 1,
 	// Syllables.style = "Standard" | "Legacy" (console only)
 	syllableLook: "Standard" as "Standard" | "Legacy",
 	// Dots during long instrumental breaks
@@ -325,6 +327,7 @@ export const Settings = () => {
 	const [radiantAI, setRadiantAI] = React.useState(
 		settings.radiantAI,
 	);
+	const [toastLevel, setToastLevel] = React.useState(settings.toastLevel);
 	React.useEffect(() => {
 		window.updateRadiantAISetting = (checked: boolean) =>
 			setRadiantAI(checked);
@@ -378,6 +381,20 @@ export const Settings = () => {
 						if (window.updateRadiantAI) {
 							window.updateRadiantAI();
 						}
+					}}
+				/>
+			)}
+			{lyricsApi && allowAI && radiantAI && (
+				<LunaNumberSetting
+					title="Toasts"
+					desc="Popups at the bottom. 0 = None, 1 = Errors, 2 = All (default: 1)"
+					min={0}
+					max={2}
+					step={1}
+					value={toastLevel}
+					onNumber={(value: number) => {
+						settings.toastLevel = value;
+						setToastLevel(value);
 					}}
 				/>
 			)}

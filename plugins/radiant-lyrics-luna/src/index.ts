@@ -56,14 +56,20 @@ import baseStyles from "file://styles.css?minify";
 export const { trace } = Tracer("[Radiant Lyrics]");
 export { Settings };
 
-const toast = (msg: string) =>
+// Toasts: 0 = none, 1 = errors, 2 = all
+const toastLevel = (): number => Number(settings.toastLevel ?? 1);
+const toast = (msg: string) => {
+	if (toastLevel() < 2) return;
 	reduxStore.dispatch(
 		buildActions["message/MESSAGE_INFO"]?.({ message: msg, category: "OTHER", severity: "INFO" }),
 	);
-const toastErr = (msg: string) =>
+};
+const toastErr = (msg: string) => {
+	if (toastLevel() < 1) return;
 	reduxStore.dispatch(
 		buildActions["message/MESSAGE_ERROR"]?.({ message: msg, category: "OTHER", severity: "ERROR" }),
 	);
+};
 
 // clean up resources
 export const unloads = new Set<LunaUnload>();
@@ -2414,7 +2420,24 @@ const setScrollSynced = (value: boolean): void => {
 	applyScrollOwnerState();
 };
 
-// scroll bounce animation state
+// MARKER: Spring scroll
+//   Lines glide in, overshoot a hair, settle back <3
+
+// Next line soon = calmer bounce, far = bouncier
+const SPRING_GAP_MIN_MS = 200;
+const SPRING_GAP_MAX_MS = 2500;
+const SPRING_DAMP_TIGHT = 0.85;
+const SPRING_DAMP_WIDE = 0.73;
+// Glide length (ms), longer when there's room
+const SPRING_RISE_MIN_MS = 350;
+const SPRING_RISE_MAX_MS = 450;
+// Settle time after the overshoot (x rise)
+const SPRING_SETTLE = 1.5;
+// Jumps past this many screens skip the cascade
+const FAR_JUMP_SCREENS = 2;
+const LOOK_BEHIND = 5;
+const LOOK_AHEAD = 20;
+
 let scrollAnimIsAnimating = false;
 let scrollAnimPending: {
 	parent: HTMLElement;
@@ -2422,24 +2445,64 @@ let scrollAnimPending: {
 	target: number;
 } | null = null;
 let scrollUnlockTimeout: LunaUnload | null = null;
-let scrollCleanupTimeout: LunaUnload | null = null;
-let animatingEls: HTMLElement[] = [];
+let scrollAnims: Animation[] = [];
+
+// Same curve the old scroll had
+const bezierY = (u: number, x1: number, y1: number, x2: number, y2: number): number => {
+	const cx = 3 * x1;
+	const bx = 3 * (x2 - x1) - cx;
+	const ax = 1 - cx - bx;
+	const cy = 3 * y1;
+	const by = 3 * (y2 - y1) - cy;
+	const ay = 1 - cy - by;
+	// Solve for t (Newton)
+	let t = u;
+	for (let i = 0; i < 8; i++) {
+		const x = ((ax * t + bx) * t + cx) * t - u;
+		const dx = (3 * ax * t + 2 * bx) * t + cx;
+		if (Math.abs(x) < 1e-5 || Math.abs(dx) < 1e-6) break;
+		t -= x / dx;
+	}
+	return ((ay * t + by) * t + cy) * t;
+};
+
+const springCurves = new Map<string, string>();
+
+// Overshoot a bit, then ease back <3
+const springCurve = (riseMs: number, settleMs: number, damping: number): string => {
+	const key = `${riseMs}:${settleMs}:${damping}`;
+	const cached = springCurves.get(key);
+	if (cached) return cached;
+	// First peak of a damped spring
+	const peak = 1 + Math.exp((-damping * Math.PI) / Math.sqrt(1 - damping * damping));
+	const total = riseMs + settleMs;
+	const steps = 60;
+	const stops: string[] = [];
+	for (let i = 0; i <= steps; i++) {
+		const t = (i / steps) * total;
+		const v =
+			t <= riseMs
+				? peak * bezierY(t / riseMs, 0.41, 0, 0.12, 0.99)
+				: 1 + (peak - 1) * 0.5 * (1 + Math.cos((Math.PI * (t - riseMs)) / settleMs));
+		stops.push(v.toFixed(4));
+	}
+	const curve = `linear(${stops.join(",")})`;
+	if (springCurves.size > 32) springCurves.clear();
+	springCurves.set(key, curve);
+	return curve;
+};
+
+const stopScrollAnims = (): void => {
+	for (const anim of scrollAnims) anim.cancel();
+	scrollAnims = [];
+};
 
 const clearScrollAnim = (): void => {
 	if (scrollUnlockTimeout) {
 		scrollUnlockTimeout();
 		scrollUnlockTimeout = null;
 	}
-	if (scrollCleanupTimeout) {
-		scrollCleanupTimeout();
-		scrollCleanupTimeout = null;
-	}
-	for (const el of animatingEls) {
-		el.classList.remove("rl-scroll-animate");
-		el.style.removeProperty("--rl-scroll-delta");
-		el.style.removeProperty("--rl-line-delay");
-	}
-	animatingEls = [];
+	stopScrollAnims();
 	scrollAnimIsAnimating = false;
 	scrollAnimPending = null;
 };
@@ -2459,79 +2522,73 @@ const applyScrollBounce = (
 		return;
 	}
 
-	// clear previous animation timeouts
 	if (scrollUnlockTimeout) {
 		scrollUnlockTimeout();
 		scrollUnlockTimeout = null;
 	}
-	if (scrollCleanupTimeout) {
-		scrollCleanupTimeout();
-		scrollCleanupTimeout = null;
-	}
-
-	// clean up previous animation classes
-	for (const el of animatingEls) {
-		el.classList.remove("rl-scroll-animate");
-		el.style.removeProperty("--rl-scroll-delta");
-		el.style.removeProperty("--rl-line-delay");
-	}
-	animatingEls = [];
-
-	// cancel any in-flight CSS animations
-	const container = scrollParent.querySelector(".rl-wbw-container");
-	if (container) {
-		for (const anim of container.getAnimations({ subtree: true })) {
-			if (
-				anim instanceof CSSAnimation &&
-				anim.animationName === "rl-scroll-bounce"
-			) {
-				anim.cancel();
-			}
-		}
-	}
+	stopScrollAnims();
 
 	// clamp target to the actual scrollable range (avoid overshoot at bottom of lyrics)
 	const maxScroll = scrollParent.scrollHeight - scrollParent.clientHeight;
 	const clampedTarget = Math.max(0, Math.min(scrollTarget, maxScroll));
 	const delta = clampedTarget - scrollParent.scrollTop;
-	if (Math.abs(delta) < 2) {
+	const ref = lines[referenceIdx];
+	if (Math.abs(delta) < 2 || !ref) {
 		scrollTo(scrollParent, { top: clampedTarget, behavior: "instant" });
 		return;
 	}
-
-	const lookBehind = 5;
-	const lookAhead = 20;
-	const delayIncrement = 30;
-	const start = Math.max(0, referenceIdx - lookBehind);
-	const end = Math.min(lines.length, referenceIdx + lookAhead);
-
-	let maxDuration = 0;
-	let delayCounter = 0;
-
-	// apply animation classes FIRST (offset elements to starting position)
-	for (let i = start; i < end; i++) {
-		const el = lines[i].el;
-		const delay = i >= referenceIdx ? delayCounter * delayIncrement : 0;
-
-		if (i >= referenceIdx && !el.classList.contains("rl-wbw-spacer")) {
-			delayCounter++;
-		}
-
-		el.style.setProperty("--rl-scroll-delta", `${delta}px`);
-		el.style.setProperty("--rl-line-delay", `${delay}ms`);
-		el.classList.add("rl-scroll-animate");
-		animatingEls.push(el);
-
-		const duration = 400 + delay;
-		if (duration > maxDuration) maxDuration = duration;
+	// Way off screen, just get there
+	if (Math.abs(delta) > scrollParent.clientHeight * FAR_JUMP_SCREENS) {
+		scrollTo(scrollParent, { top: clampedTarget, behavior: "smooth" });
+		return;
 	}
 
-	// scroll AFTER classes are applied (invisible because elements are offset by delta)
+	// How soon the next line comes
+	let next: LineEntry | undefined;
+	for (let i = referenceIdx + 1; i < lines.length && !next; i++) {
+		if (!lines[i].isBg) next = lines[i];
+	}
+	const gapMs = next ? next.startMs - ref.endMs : SPRING_GAP_MAX_MS;
+	const room = Math.min(1, Math.max(0, (gapMs - SPRING_GAP_MIN_MS) / (SPRING_GAP_MAX_MS - SPRING_GAP_MIN_MS)));
+	const damping = Math.round((SPRING_DAMP_TIGHT + (SPRING_DAMP_WIDE - SPRING_DAMP_TIGHT) * room) * 50) / 50;
+	const riseMs = Math.round(SPRING_RISE_MIN_MS + (SPRING_RISE_MAX_MS - SPRING_RISE_MIN_MS) * room);
+	const settleMs = Math.round(riseMs * SPRING_SETTLE);
+	const easing = springCurve(riseMs, settleMs, damping);
+	const step = Math.round(riseMs * 0.1);
+
+	// Spacers and dots glide too <3
+	const rows = Array.from(ref.el.parentElement?.children ?? []).filter(
+		(el): el is HTMLElement =>
+			el instanceof HTMLElement && (el.classList.contains("rl-wbw-line") || el.classList.contains("rl-wbw-spacer")),
+	);
+	const at = rows.indexOf(ref.el);
+	if (at < 0) {
+		scrollTo(scrollParent, { top: clampedTarget, behavior: "instant" });
+		return;
+	}
+	const start = Math.max(0, at - LOOK_BEHIND);
+	const end = Math.min(rows.length, at + LOOK_AHEAD);
+
+	// Scroll first, rows start where they were
 	scrollAnimIsAnimating = true;
 	scrollTo(scrollParent, { top: clampedTarget, behavior: "instant" });
 
-	// unlock animation state after base duration, process pending if queued
-	const BASE_DURATION = 400;
+	let counter = 0;
+	for (let i = start; i < end; i++) {
+		const el = rows[i];
+		const delay = i >= at ? counter * step : 0;
+		if (i >= at && !el.classList.contains("rl-wbw-spacer")) counter++;
+		const anim = el.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
+			duration: riseMs + settleMs,
+			delay,
+			easing,
+			fill: "backwards",
+		});
+		anim.onfinish = () => anim.cancel();
+		scrollAnims.push(anim);
+	}
+
+	// Unlock once it lands, then run the queued one
 	scrollUnlockTimeout = safeTimeout(
 		unloads,
 		() => {
@@ -2542,21 +2599,7 @@ const applyScrollBounce = (
 				applyScrollBounce(pending.parent, pending.refIdx, pending.target);
 			}
 		},
-		BASE_DURATION,
-	);
-
-	// clean up animation classes after all staggered animations complete
-	scrollCleanupTimeout = safeTimeout(
-		unloads,
-		() => {
-			for (const el of animatingEls) {
-				el.classList.remove("rl-scroll-animate");
-				el.style.removeProperty("--rl-scroll-delta");
-				el.style.removeProperty("--rl-line-delay");
-			}
-			animatingEls = [];
-		},
-		maxDuration + 50,
+		riseMs,
 	);
 };
 
